@@ -1,0 +1,161 @@
+name: auction43
+x-app: &app
+  build: .
+  restart: unless-stopped
+  environment: &env
+    DATABASE_URL: postgres://auction_app:${POSTGRES_PASSWORD:?copy .env.example to .env}@postgres:5432/auction?sslmode=disable
+    REDIS_URL: redis://redis:6379/0
+    RABBITMQ_URL: amqp://${RABBITMQ_USER:-auction}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}@rabbitmq:5672/
+    MINIO_ENDPOINT: minio:9000
+    MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-auctionminio}
+    MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD}
+    MINIO_BUCKET: lots
+    PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+    ALLOWED_ORIGIN: ${ALLOWED_ORIGIN:-http://localhost:8080}
+    COOKIE_SECURE: ${COOKIE_SECURE:-false}
+    TRUST_PROXY: 'false'
+    ADMIN_LOGIN: ${ADMIN_LOGIN:-admin}
+    ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.test}
+    ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD}
+    PAYMENT_MODE: ${PAYMENT_MODE:-mock}
+    PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:?set PAYMENT_WEBHOOK_SECRET}
+    PAYMENT_API_URL: ${PAYMENT_API_URL:-}
+    PAYMENT_API_TOKEN: ${PAYMENT_API_TOKEN:-}
+    SMTP_HOST: ${SMTP_HOST:-mailpit}
+    SMTP_PORT: ${SMTP_PORT:-1025}
+    SMTP_FROM: ${SMTP_FROM:-auction@example.test}
+    SMTP_USER: ${SMTP_USER:-}
+    SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  depends_on:
+    migrate: {condition: service_completed_successfully}
+    redis: {condition: service_healthy}
+    rabbitmq: {condition: service_healthy}
+    minio: {condition: service_healthy}
+services:
+  postgres:
+    image: postgres:16-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: auction
+      POSTGRES_USER: auction
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes: [postgres-data:/var/lib/postgresql/data, ./db/init:/docker-entrypoint-initdb.d:ro]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U auction -d auction']
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  migrate:
+    image: redgate/flyway:13.13.0
+    command: -connectRetries=60 migrate
+    environment:
+      FLYWAY_URL: jdbc:postgresql://postgres:5432/auction
+      FLYWAY_USER: auction
+      FLYWAY_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes: [./db/migrations:/flyway/sql:ro]
+    depends_on:
+      postgres: {condition: service_healthy}
+  backups:
+    image: postgres:16-bookworm
+    restart: unless-stopped
+    entrypoint: [sh, /backup.sh]
+    environment:
+      PGHOST: postgres
+      PGUSER: auction
+      PGDATABASE: auction
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes: [./deploy/backup.sh:/backup.sh:ro, ./backups:/backups]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    volumes: [redis-data:/data]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-auction}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}
+    volumes: [rabbit-data:/var/lib/rabbitmq]
+    ports: ['127.0.0.1:15672:15672']
+    healthcheck:
+      test: [CMD, rabbitmq-diagnostics, -q, ping]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  minio:
+    build: ./deploy/minio
+    restart: unless-stopped
+    command: server /data --console-address :9001
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-auctionminio}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD}
+    volumes: [minio-data:/data]
+    ports: ['127.0.0.1:9001:9001']
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://localhost:9000/minio/health/live]
+      interval: 3s
+      timeout: 3s
+      retries: 60
+  api:
+    <<: *app
+    command: [-mode=api]
+    ports: ['127.0.0.1:8080:8080']
+  worker:
+    <<: *app
+    command: [-mode=worker]
+    environment:
+      <<: *env
+      ADMIN_PASSWORD: ''
+  mailpit:
+    image: axllent/mailpit:v1.26.2
+    restart: unless-stopped
+    ports: ['127.0.0.1:8025:8025']
+  tests:
+    profiles: [test]
+    build:
+      context: .
+      target: build
+    command: go test -tags integration ./... -v
+    environment:
+      TEST_DATABASE_URL: postgres://auction:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/auction?sslmode=disable
+    depends_on:
+      postgres: {condition: service_healthy}
+  prometheus:
+    image: prom/prometheus:v3.3.0
+    profiles: [monitoring]
+    volumes: [./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro, prometheus-data:/prometheus]
+    ports: ['127.0.0.1:9090:9090']
+  loki:
+    image: grafana/loki:3.5.0
+    profiles: [monitoring]
+    command: -config.file=/etc/loki/auction-config.yaml
+    volumes: [loki-data:/loki, ./deploy/loki.yml:/etc/loki/auction-config.yaml:ro]
+  alloy:
+    image: grafana/alloy:v1.8.3
+    profiles: [monitoring]
+    command: run /etc/alloy/config.alloy
+    volumes: [./deploy/config.alloy:/etc/alloy/config.alloy:ro, /var/run/docker.sock:/var/run/docker.sock:ro]
+    depends_on: [loki]
+  grafana:
+    image: grafana/grafana:12.0.0
+    profiles: [monitoring]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?set GRAFANA_PASSWORD}
+    volumes: [./deploy/grafana:/etc/grafana/provisioning:ro, grafana-data:/var/lib/grafana]
+    ports: ['127.0.0.1:3000:3000']
+volumes:
+  postgres-data:
+  redis-data:
+  rabbit-data:
+  minio-data:
+  prometheus-data:
+  loki-data:
+  grafana-data:
