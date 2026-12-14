@@ -7,10 +7,17 @@ export const text = (min: number, max: number) => z.string().trim().refine(
 );
 export const login = z.string().trim().regex(/^[\p{L}\p{N}]{3,30}$/u, 'От 3 до 30 букв или цифр');
 export const email = z.email('Введите корректный email').max(100, 'До 100 символов');
-export const password = z.string().refine((value) => {
+export const password = z.string().superRefine((value, context) => {
   const bytes = new TextEncoder().encode(value).length;
-  return bytes >= 10 && bytes <= 72;
-}, 'Пароль должен занимать от 10 до 72 байт');
+  if (bytes >= 10 && bytes <= 72) return;
+
+  context.addIssue({
+    code: 'custom',
+    message: bytes < 10
+      ? 'Пароль слишком короткий. Добавьте несколько символов.'
+      : 'Пароль слишком длинный. Уберите несколько символов.',
+  });
+});
 export const amount = z.string().refine(
   (value) => toKopecks(value) !== null,
   `Введите сумму от ${money(1)} до ${money(MAX_KOPECKS)} с точностью до копейки`,
