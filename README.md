@@ -2,16 +2,31 @@
 
 Интернет-аукцион, вариант 43.
 
+[Frontend](frontend/) — React, TypeScript и Vite. Веб-интерфейс включает каталог, торги в реальном времени и личный кабинет покупателя и продавца.
+
 Серверная часть находится в [backend](backend/README.md): Go `net/http`, PostgreSQL, Redis, RabbitMQ, MinIO и Swagger UI.
 
-## Локальный запуск
+## Запуск всего приложения
+
+Из корня `auction/` при запущенном Docker Desktop выполните команду.
+
+```powershell
+docker compose up
+```
+
+[Аукцион](http://localhost:8080/) · [Swagger UI](http://localhost:8080/swagger/) · [Документация API](backend/docs/API.md)
+
+Compose использует настройки разработки из `backend/.env.example`. Свои значения можно задать в `.env` в корне `auction/`. Для фонового запуска используйте `docker compose up -d`.
+
+<details>
+<summary>Отдельный запуск Backend</summary>
 
 ```powershell
 cd backend
-Copy-Item .env.example .env
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
 docker compose up --build --remove-orphans -d
 ```
 
-Swagger UI: http://localhost:8080/swagger/
+Инструкции по обслуживанию и тестированию находятся в [документации Backend](backend/README.md).
 
-Документация API: [backend/docs/API.md](backend/docs/API.md).
+</details>

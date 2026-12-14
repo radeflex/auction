@@ -1,0 +1,17 @@
+name: auction43
+
+include:
+  - path:
+      - ./backend/compose.yaml
+      - ./frontend/compose.backend.yaml
+    env_file: ./backend/.env.example
+
+services:
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:80"
+    depends_on:
+      api:
+        condition: service_started
