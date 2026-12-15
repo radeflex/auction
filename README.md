@@ -18,6 +18,8 @@ docker compose up
 
 Compose использует настройки разработки из `backend/.env.example`. Свои значения можно задать в `.env` в корне `auction/`. Для фонового запуска используйте `docker compose up -d`.
 
+Проверка прав PostgreSQL и обновление существующего тома описаны в [инструкции администратора БД](backend/docs/DATABASE.md).
+
 <details>
 <summary>Отдельный запуск Backend</summary>
 

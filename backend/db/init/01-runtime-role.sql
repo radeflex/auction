@@ -1,3 +1,0 @@
-\getenv app_password POSTGRES_PASSWORD
-CREATE ROLE auction_app LOGIN PASSWORD :'app_password' NOSUPERUSER NOCREATEDB NOCREATEROLE;
-GRANT CONNECT ON DATABASE auction TO auction_app;
