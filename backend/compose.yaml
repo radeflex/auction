@@ -3,7 +3,7 @@ x-app: &app
   build: .
   restart: unless-stopped
   environment: &env
-    DATABASE_URL: postgres://auction_app:${POSTGRES_PASSWORD:?copy .env.example to .env}@postgres:5432/auction?sslmode=disable
+    DATABASE_URL: postgres://auction_app:${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD from .env.example}@postgres:5432/auction?sslmode=disable
     REDIS_URL: redis://redis:6379/0
     RABBITMQ_URL: amqp://${RABBITMQ_USER:-auction}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}@rabbitmq:5672/
     MINIO_ENDPOINT: minio:9000
@@ -35,16 +35,31 @@ services:
   postgres:
     image: postgres:16-bookworm
     restart: unless-stopped
+    command: [postgres, -c, hba_file=/etc/postgresql/auction-pg_hba.conf, -c, password_encryption=scram-sha-256]
     environment:
       POSTGRES_DB: auction
       POSTGRES_USER: auction
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
-    volumes: [postgres-data:/var/lib/postgresql/data, ./db/init:/docker-entrypoint-initdb.d:ro]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./db/admin/pg_hba.conf:/etc/postgresql/auction-pg_hba.conf:ro
     healthcheck:
-      test: [CMD-SHELL, 'pg_isready -U auction -d auction']
+      test: [CMD, pg_isready, -h, '127.0.0.1', -U, auction, -d, auction]
       interval: 3s
       timeout: 3s
       retries: 30
+  configure-db:
+    image: postgres:16-bookworm
+    entrypoint: [psql, -X, --set=ON_ERROR_STOP=1, --file=/configure.sql]
+    environment:
+      PGHOST: postgres
+      PGUSER: auction
+      PGDATABASE: auction
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD from .env.example}
+    volumes: [./db/admin/configure.sql:/configure.sql:ro]
+    depends_on:
+      postgres: {condition: service_healthy}
   migrate:
     image: redgate/flyway:13.13.0
     command: -connectRetries=60 migrate
@@ -54,7 +69,7 @@ services:
       FLYWAY_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
     volumes: [./db/migrations:/flyway/sql:ro]
     depends_on:
-      postgres: {condition: service_healthy}
+      configure-db: {condition: service_completed_successfully}
   backups:
     image: postgres:16-bookworm
     restart: unless-stopped
@@ -128,6 +143,18 @@ services:
       TEST_DATABASE_URL: postgres://auction:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/auction?sslmode=disable
     depends_on:
       postgres: {condition: service_healthy}
+  db-check:
+    profiles: [test]
+    image: postgres:16-bookworm
+    entrypoint: [sh, /check-access.sh]
+    environment:
+      PGHOST: postgres
+      PGDATABASE: auction
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD from .env.example}
+    volumes: [./db/admin/check-access.sh:/check-access.sh:ro]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
   prometheus:
     image: prom/prometheus:v3.3.0
     profiles: [monitoring]
